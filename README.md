@@ -6,4 +6,4 @@ and integrates it with other data sources such as PubChem and the BIPM Key Compa
 
 The RM Explorer was developed by the National Research Council of Canada's (NRC) Biotoxin Metrology and Inorganic Metrology Teams. 
 
-Please cite as: Bruno Garrido, Tanishka Ghosh, Daniel Yang, Patricia LeBlanc, Marcin Paluch, Sophie Roy, Pearse McCarron, Zoltán Mester, and Juris Meija; Reference Material Explorer.
+Please cite as: Bruno Garrido, Tanishka Ghosh, Daniel Yang, Aishwarya Jathan, Patricia LeBlanc, Marcin Paluch, Sophie Roy, Pearse McCarron, Zoltán Mester, and Juris Meija; Reference Material Explorer.
