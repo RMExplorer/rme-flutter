@@ -131,6 +131,13 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
   /// similar-compounds dropdown on the properties page).
   final Set<String> _searchedInchiKeys = {};
 
+  /// Analyte name -> InChIKeys listed for it in the CRMs' analyte XML.
+  final Map<String, Set<String>> _analyteInchiKeys = {};
+
+  /// InChIKeys of the compounds searched so far (resolved via PubChem).
+  /// An analyte is listed if any of its InChIKeys is in this set.
+  final Set<String> _matchKeys = {};
+
   @override
   void initState() {
     super.initState();
@@ -197,13 +204,14 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
     }
   }
 
-  /// Searches for CRMs based on the provided [query], incorporating synonym search
-  /// using PubChem.
+  /// Searches for CRMs based on the provided [query].
   ///
-  /// This method first attempts to resolve the query to a canonical compound name
-  /// and its synonyms via PubChem. It then uses these terms to search the NRC
-  /// repository. If PubChem lookup fails, it falls back to a direct NRC search
-  /// with the original query.
+  /// The query is resolved through PubChem to a canonical name and InChIKey.
+  /// The NRC repository is searched with the query, the canonical name and
+  /// the InChIKey. Each resulting CRM's analyte XML is then fetched to get 
+  /// analyte names and InChIKeys, and analytes are listed only if their 
+  /// InChIKey equals the query's. Analytes with no InChIKey, or queries 
+  /// PubChem can't resolve, fall back to name matching.
   ///
   /// [query]: The search term entered by the user.
   Future<void> _searchCrm(String query) async {
@@ -238,16 +246,18 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
       Set<String> searchTerms = {query}; // Start with the original query
       PubChemData? pubChemResult;
       String? actualCanonicalName; // Variable to hold the canonical name found
+      String queryKey = ''; // InChIKey of the query compound, if resolved
 
       try {
         // Attempt to get PubChem data for the query
         pubChemResult = await _pubChemService.getCompoundData(query);
         actualCanonicalName = pubChemResult.name; // Get the canonical name
+        queryKey = pubChemResult.inchiKey.trim().toUpperCase();
         if (pubChemResult.inchiKey.isNotEmpty) {
           _searchedInchiKeys.add(pubChemResult.inchiKey); // Add inchikey
         }
         searchTerms.add(actualCanonicalName); // Add canonical name
-        searchTerms.addAll(pubChemResult.synonyms); // Add synonyms
+        if (queryKey.isNotEmpty) searchTerms.add(queryKey);
       } catch (e) {
         // If PubChem lookup fails (e.g., query not found in PubChem),
         // we'll just proceed with the original query for the NRC search.
@@ -314,36 +324,51 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
 
       // CRMs from previous searches already have their analytes in
       // _analyteCrms, so only CRMs new to this search need a detail fetch.
-      // Don't derive this from _crmItems: _loadInitialData() also fills it with
-      // the full CRM list, which made every result look "already loaded" after
-      // a reset. The analyte map is the source of truth for what's been fetched.
-      // final alreadyLoaded = _crmItems.map((c) => c.id).toSet();
       final alreadyLoaded = <String>{
         for (final crms in _analyteCrms.values)
           for (final c in crms) c.id,
       };
 
-      // final Map<String, Map<String, CrmItem>> crmsByName = {};
       // Seed with the existing results instead of starting empty.
       final Map<String, Map<String, CrmItem>> crmsByName = {
         for (final e in _analyteCrms.entries)
           e.key: {for (final c in e.value) c.id: c},
       };
-      // Fetch details for all NEW items to extend the analyte -> CRMs map
+
+      // Fetch analyte XML for all NEW items to extend the analyte -> CRMs map
+      // and collect each analyte's InChIKeys.
+      final Map<String, Set<String>> newKeys = {};
       for (var item in combinedResults) {
         if (alreadyLoaded.contains(item.id)) continue; // already in the map
         try {
-          final detail = await _crmService.loadCrmDetail(item);
-          for (var analyte in detail.analyteData ?? []) {
-            final name = analyte.name.trim();
+          final axAnalytes = await _crmService.loadAnalyteXml(item);
+          for (final a in axAnalytes) {
+            final name = a.name.trim();
             if (name.isEmpty) continue;
             // Keyed by CRM id so each CRM appears once per analyte.
             crmsByName.putIfAbsent(name, () => {})[item.id] = item;
+            if (a.inchiKeys.isNotEmpty) {
+              newKeys.putIfAbsent(name, () => {}).addAll(a.inchiKeys);
+            }
           }
-        } catch (detailError) {
+        } catch (axError) {
+          // Some CRMs may have no analyte XML: fall back to scraping the page
+          // (names only, no InChIKeys).
           debugPrint(
-            'Failed to load detail for CRM ${item.name}: $detailError',
+            'Analyte XML failed for CRM ${item.name}: $axError; falling back',
           );
+          try {
+            final detail = await _crmService.loadCrmDetail(item);
+            for (var analyte in detail.analyteData ?? []) {
+              final name = analyte.name.trim();
+              if (name.isEmpty) continue;
+              crmsByName.putIfAbsent(name, () => {})[item.id] = item;
+            }
+          } catch (detailError) {
+            debugPrint(
+              'Failed to load detail for CRM ${item.name}: $detailError',
+            );
+          }
         }
       }
 
@@ -372,10 +397,15 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
                 ..sort((a, b) => a.name.compareTo(b.name))),
           };
           // Union the terms so earlier analytes stay visible in the table.
-          // _matchTerms = matchTerms;
-          // _exactTerms = exactTerms;
           _matchTerms = {..._matchTerms, ...matchTerms};
           _exactTerms = {..._exactTerms, ...exactTerms};
+          // Remember which compounds were searched and which InChIKeys each
+          // analyte carries, so the table can filter on InChIKey equality.
+          if (queryKey.isNotEmpty) _matchKeys.add(queryKey);
+          newKeys.forEach(
+            (name, keys) =>
+                _analyteInchiKeys.putIfAbsent(name, () => {}).addAll(keys),
+          );
           _filteredCrmItems = List.from(_crmItems); // Update filtered list
           _crmDropdownController.clear(); // Clear dropdown text after search
           _searchController.clear(); // Ready for the next analyte
@@ -530,6 +560,10 @@ Future<void> _navigateToPropertiesPage() async {
   // }
 
   /// Analyte names to list: unique, and only those matching the search.
+  ///
+  /// If an analyte has InChIKeys and at least one compound has been resolved
+  /// via PubChem, the InChIKeys decide (full-key equality). Otherwise the
+  /// analyte falls back to name matching.
   List<String> get _visibleAnalyteNames {
     final contains = _matchTerms
       .map((t) => t.trim().toLowerCase())
@@ -538,6 +572,10 @@ Future<void> _navigateToPropertiesPage() async {
     final exact = _exactTerms.map((t) => t.trim().toLowerCase()).toSet();
 
     final names = _analyteCrms.keys.where((name) {
+      final keys = _analyteInchiKeys[name];
+      if (keys != null && keys.isNotEmpty && _matchKeys.isNotEmpty) {
+        return keys.any(_matchKeys.contains);
+      }
       final lower = name.toLowerCase();
       return exact.contains(lower) || contains.any(lower.contains);
     }).toList()
@@ -605,6 +643,8 @@ Future<void> _navigateToPropertiesPage() async {
       _canonicalNameSuggestion = null;
       _showDidYouMean = false;
       _searchedInchiKeys.clear();
+      _analyteInchiKeys.clear();
+      _matchKeys.clear();
     });
     // Now, call the method to reload the initial CRM data
     _loadInitialData();
