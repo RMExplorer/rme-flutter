@@ -12,6 +12,10 @@ class PropertiesPage extends StatefulWidget {
   /// The name of the chemical analyte to display properties for.
   final String selectedAnalyte;
 
+  /// InChIKeys listed for this analyte in the CRM analyte XML. Tried in order
+  /// before falling back to a name search.
+  final Set<String> inchiKeys;
+
   /// InChIKeys of compounds already in the search results (to disable them
   /// in the similar-compounds dropdown).
   final Set<String> existingInchiKeys;
@@ -21,7 +25,8 @@ class PropertiesPage extends StatefulWidget {
   const PropertiesPage({
     super.key,
     required this.selectedAnalyte,
-    this.existingInchiKeys = const {}
+    this.inchiKeys = const {},
+    this.existingInchiKeys = const {},
   });
 
   @override
@@ -38,8 +43,20 @@ class _PropertiesPageState extends State<PropertiesPage> {
   @override
   void initState() {
     super.initState();
-    // Initialize _compoundData by calling the PubChemService to get data for the selected analyte.
-    _compoundData = _pubChemService.getCompoundData(widget.selectedAnalyte);
+    // Look the analyte up by InChIKey first, then by name.
+    _compoundData = _loadCompound();
+  }
+
+  /// Tries each InChIKey first, then falls back to the analyte name.
+  Future<PubChemData> _loadCompound() async {
+    for (final key in widget.inchiKeys) {
+      try {
+        return await _pubChemService.getCompoundDataByInchiKey(key);
+      } catch (e) {
+        debugPrint('PubChem lookup by InChIKey failed for $key: $e');
+      }
+    }
+    return _pubChemService.getCompoundData(widget.selectedAnalyte);
   }
 
   @override

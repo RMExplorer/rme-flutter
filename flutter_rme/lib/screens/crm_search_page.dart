@@ -514,6 +514,7 @@ Future<void> _navigateToPropertiesPage() async {
     MaterialPageRoute(
       builder: (context) => PropertiesPage(
         selectedAnalyte: name,
+        inchiKeys: _analyteInchiKeys[name] ?? const {},
         existingInchiKeys: _searchedInchiKeys,
       ),
     ),

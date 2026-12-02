@@ -52,10 +52,41 @@ class PubChemService {
     identifier = identifier.replaceAll(RegExp(r'\s*\([^)]*\)$'), '');
     identifier = identifier.replaceAll(' ', '-').toLowerCase();
 
+    return _fetchCompound(
+      namespace: 'name',
+      identifier: identifier,
+      originalIdentifier: originalIdentifier,
+    );
+  }
+
+  /// Fetches chemical compound data from PubChem using a standard InChIKey.
+  ///
+  /// Unlike [getCompoundData] this needs no name clean-up, and an InChIKey
+  /// identifies a compound exactly, so it is the more reliable lookup when 
+  /// a key is available.
+  ///
+  /// Throws a [CompoundNotFoundException] if PubChem has no such compound.
+  Future<PubChemData> getCompoundDataByInchiKey(String inchiKey) {
+    final key = inchiKey.trim().toUpperCase();
+    return _fetchCompound(
+      namespace: 'inchikey',
+      identifier: key,
+      originalIdentifier: key,
+    );
+  }
+
+  /// Shared implementation: resolves [identifier] in the given PUG REST
+  /// [namespace] ('name' or 'inchikey') to a CID, then fetches its properties
+  /// and synonyms.
+  Future<PubChemData> _fetchCompound({
+    required String namespace,
+    required String identifier,
+    required String originalIdentifier,
+  }) async {
     try {
       // First try to get CID (Compound ID)
       final cidResponse = await http.get(
-        Uri.parse('$_baseUrl/compound/name/$identifier/cids/JSON'),
+        Uri.parse('$_baseUrl/compound/$namespace/$identifier/cids/JSON'),
       );
 
       if (cidResponse.statusCode == 404) {
