@@ -5,9 +5,59 @@ import 'package:html/parser.dart' as parser;
 import '../models/crm_item.dart';
 import '../models/crm_detail.dart';
 import '../models/analyte.dart';
+import '../models/ax_analyte.dart';
 
 /// A service class for interacting with the NRC Digital Repository to fetch CRM (Certified Reference Material) data.
 class CrmService {
+  /// CRM id -> parsed analyte XML, so repeat searches don't refetch.
+  final Map<String, List<AxAnalyte>> _axCache = {};
+
+  /// Loads analyte names and InChIKeys from the CRM's analyte XML record.
+  Future<List<AxAnalyte>> loadAnalyteXml(CrmItem crmItem) async {
+    final id = crmItem.id.replaceAll('urn:uuid:', '');
+    final cached = _axCache[id];
+    if (cached != null) return cached;
+
+    final response = await http
+      .get(Uri.parse(
+        'https://nrc-digital-repository.canada.ca/eng/view/ax/?id=$id&dn=1',
+      ))
+      .timeout(const Duration(seconds: 30));
+
+    if (response.statusCode != 200) {
+      throw Exception('Server responded with status code: ${response.statusCode}');
+    }
+
+    final document = xml.XmlDocument.parse(response.body);
+    final result = <AxAnalyte>[];
+
+    for (final analyte in document.findAllElements('analyte')) {
+      // Direct children only so the <term>s under <amount> aren't picked up.
+      final terms = analyte.getElement('name')?.findElements('term').toList() ?? [];
+      var name = '';
+      for (final t in terms) {
+        if (t.getAttribute('xml:lag') == 'en') {
+          name = t.innerText.trim();
+          break;
+        }
+      }
+      if (name.isEmpty && terms.isNotEmpty) name = terms.first.innerText.trim();
+      if (name.isEmpty) continue;
+
+      final keys = analyte
+        .findElements('identifier')
+        .where((e) => e.getAttribute('type') == 'InChIKey')
+        .map((e) => e.innerText.trim().toUpperCase())
+        .where((k) => k.isNotEmpty)
+        .toSet();
+
+      result.add(AxAnalyte(name: name, inchiKeys: keys));
+    }
+
+    _axCache[id] = result;
+    return result;
+  }
+
   /// Loads initial CRM data from the NRC Digital Repository.
   ///
   /// This method makes an HTTP GET request to the NRC repository's Atom feed
