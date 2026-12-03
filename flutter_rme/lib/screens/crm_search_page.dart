@@ -138,6 +138,9 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
   /// An analyte is listed if any of its InChIKeys is in this set.
   final Set<String> _matchKeys = {};
 
+  /// First block of an InChIKey (the 14-character connectivity layer).
+  String _block(String key) => key.split('-').first;
+
   @override
   void initState() {
     super.initState();
@@ -561,27 +564,27 @@ Future<void> _navigateToPropertiesPage() async {
   // }
 
   /// Analyte names to list: unique, and only those matching the search.
-  ///
-  /// If an analyte has InChIKeys and at least one compound has been resolved
-  /// via PubChem, the InChIKeys decide (full-key equality). Otherwise the
-  /// analyte falls back to name matching.
+  /// An analyte matches if any of its InChIKeys shares a connectivity block
+  /// with a searched compound, or if its name matches the search terms.
   List<String> get _visibleAnalyteNames {
     final contains = _matchTerms
-      .map((t) => t.trim().toLowerCase())
-      .where((t) => t.isNotEmpty)
-      .toList();
+        .map((t) => t.trim().toLowerCase())
+        .where((t) => t.isNotEmpty)
+        .toList();
     final exact = _exactTerms.map((t) => t.trim().toLowerCase()).toSet();
+    final matchBlocks = _matchKeys.map(_block).toSet();
 
-    final names = _analyteCrms.keys.where((name) {
+    bool matches(String name) {
       final keys = _analyteInchiKeys[name];
-      if (keys != null && keys.isNotEmpty && _matchKeys.isNotEmpty) {
-        return keys.any(_matchKeys.contains);
+      if (keys != null && keys.any((k) => matchBlocks.contains(_block(k)))) {
+        return true;
       }
       final lower = name.toLowerCase();
       return exact.contains(lower) || contains.any(lower.contains);
-    }).toList()
-    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    return names;
+    }
+
+    return _analyteCrms.keys.where(matches).toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
   // /// Processes newly selected analytes by fetching their PubChem data
