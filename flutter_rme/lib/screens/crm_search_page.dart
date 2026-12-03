@@ -1,18 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:url_launcher/url_launcher.dart';
-// import 'package:provider/provider.dart';
 
-// import '../models/analyte.dart';
 import '../models/crm_item.dart';
 import '../models/crm_detail.dart';
 import '../screens/properties_page.dart';
-// import '../screens/spectrum_page.dart';
 import '../services/crm_service.dart';
 import '../services/pubchem_service.dart';
 import '../widgets/analyte_table.dart';
-// import '../global_state.dart';
-import '../models/pubchem_data.dart'; // Import PubChemData
+import '../models/pubchem_data.dart';
 import '../widgets/all_analytes_table.dart';
 import '../ui_elements/animated_loader.dart';
 
@@ -28,7 +24,7 @@ class CrmSearchPage extends StatefulWidget {
   const CrmSearchPage({super.key});
 
   @override
-  _CrmSearchPageState createState() => _CrmSearchPageState();
+  State<_CrmSearchPageState> createState() => _CrmSearchPageState();
 }
 
 /// The private State class for [CrmSearchPage].
@@ -93,14 +89,6 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
 
   /// A flag to track if the dropdown text field has focus.
   bool _isDropdownFocused = false;
-
-  // The local _selectedAnalytes state variable is no longer needed,
-  // as selection is now managed by GlobalState.
-  // List<Analyte> _selectedAnalytes = [];
-
-  // _allAnalytes is no longer needed as AllAnalytesTable now only
-  // displays analyte names and CRMs.
-  // List<Analyte> _allAnalytes = [];
 
   /// Analyte name -> CRMs (from the last search) that contain that analyte.
   Map<String, List<CrmItem>> _analyteCrms = {};
@@ -231,14 +219,6 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
       _errorMessage = null;
       _selectedCrmId = null; // Clear previous selection
       _selectedDetail = null; // Clear previous detail
-      // Results now ACCUMULATE across searches, so these are no longer cleared
-      // here. Use the reset button (_resetSearchPage) to start over.
-      // _crmItems = []; // Explicitly clear items at the start
-      // _filteredCrmItems = []; // Clear filtered items as well
-      // _allAnalytes = []; // Clear all analytes when starting a new search
-      // _analyteCrms = {};
-      // _selectedAnalyteName = null;
-      // _expandedAnalytes.clear();
       _hasSearched = true; // Set to true after a search is initiated
       _canonicalNameSuggestion = null; // Clear previous suggestion
       _showDidYouMean = false; // Reset "Did you mean?" flag
@@ -298,33 +278,6 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
         }
       }
 
-      // // Fetch details for all items to populate _allAnalytes from search results
-      // List<Analyte> tempAllAnalytes = [];
-      // for (var item in combinedResults) {
-      //   try {
-      //     final detail = await _crmService.loadCrmDetail(item);
-      //     for (var analyte in detail.analyteData ?? []) {
-      //       // Null-aware operator to prevent errors
-      //       tempAllAnalytes.add(
-      //         Analyte(
-      //           name: analyte.name,
-      //           quantity: analyte.quantity,
-      //           value: analyte.value,
-      //           uncertainty: analyte.uncertainty,
-      //           unit: analyte.unit,
-      //           type: analyte.type,
-      //           crmName: detail.title, // Add CRM name to analyte
-      //           materialType: detail.materialType, // Pass materialType to Analyte
-      //         ),
-      //       );
-      //     }
-      //   } catch (detailError) {
-      //     debugPrint(
-      //       'Failed to load detail for CRM ${item.name}: $detailError',
-      //     );
-      //   }
-      // }
-
       // CRMs from previous searches already have their analytes in
       // _analyteCrms, so only CRMs new to this search need a detail fetch.
       final alreadyLoaded = <String>{
@@ -378,11 +331,6 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
       // Update state after all asynchronous operations are complete
       if (mounted) {
         setState(() {
-          // _crmItems = combinedResults.toList();
-          // // Ensure _crmItems contains only unique CrmItem objects based on their ID
-          // _crmItems = _crmItems
-          //     .toSet()
-          //     .toList(); // Requires CrmItem to override == and hashCode
           // Merge with previous results, de-duplicated by CRM id.
           final mergedCrms = {
             // for (final c in _crmItems) c.id: c,
@@ -393,7 +341,6 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
           _crmItems.sort(
             (a, b) => a.name.compareTo(b.name),
           ); // Sort by name for display
-          // _allAnalytes = tempAllAnalytes;
           _analyteCrms = {
             for (final e in crmsByName.entries)
               e.key: (e.value.values.toList()
@@ -527,42 +474,6 @@ Future<void> _navigateToPropertiesPage() async {
   }
 }
 
-  // /// Navigates to the [PropertiesPage] for the first selected analyte.
-  // ///
-  // /// This method is called when the "View Selected Properties" button is pressed.
-  // /// It pushes a new route to display the properties of the first analyte
-  // /// in the [_selectedAnalytes] list.
-  // void _navigateToPropertiesPage() {
-  //   final selectedAnalytes = context.read<GlobalState>().selectedAnalytes;
-  //   if (selectedAnalytes.isNotEmpty) {
-  //     Navigator.push(
-  //       context,
-  //       MaterialPageRoute(
-  //         builder: (context) =>
-  //             PropertiesPage(selectedAnalyte: selectedAnalytes[0].name),
-  //       ),
-  //     );
-  //   }
-  // }
-
-  // /// Navigates to the [SpectrumPage] for the first selected analyte.
-  // ///
-  // /// This method is called when the "View Selected Spectrum" button is pressed.
-  // /// It pushes a new route to display the spectrum of the first analyte
-  // /// in the [_selectedAnalytes] list.
-  // void _navigateToSpectrumPage() {
-  //   final selectedAnalytes = context.read<GlobalState>().selectedAnalytes;
-  //   if (selectedAnalytes.isNotEmpty) {
-  //     Navigator.push(
-  //       context,
-  //       MaterialPageRoute(
-  //         builder: (context) =>
-  //             SpectrumPage(selectedAnalyte: selectedAnalytes[0].name),
-  //       ),
-  //     );
-  //   }
-  // }
-
   /// Analyte names to list: unique, and only those matching the search.
   /// An analyte matches if any of its InChIKeys shares a connectivity block
   /// with a searched compound, or if its name matches the search terms.
@@ -587,26 +498,6 @@ Future<void> _navigateToPropertiesPage() async {
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
-  // /// Processes newly selected analytes by fetching their PubChem data
-  // /// and adding them to the [GlobalState].
-  // ///
-  // /// This method is triggered by the [AnalyteTable]'s `onSelectionChanged`
-  // /// callback when new analytes are selected. It uses [PubChemService]
-  // /// to get chemical data for these analytes and then adds them, along
-  // /// with their PubChem data, to the application's global state.
-  // ///
-  // /// [newlySelected]: A list of [Analyte] objects that have just been selected.
-  // /// [context]: The current build context, used to access the [GlobalState] via `Provider.of`.
-  // Future<void> _handleNewlySelectedAnalytes(
-  //   List<Analyte> newlySelected,
-  //   BuildContext context,
-  // ) async {
-  //   // Fetch PubChemData for each newly selected analyte
-  //   final data = await PubChemService().getPubChemData(newlySelected);
-  //   // Add the analytes and their PubChem data to the global state
-  //   context.read<GlobalState>().addAnalytes(newlySelected, data);
-  // }
-
   /// Resets the CRM search page to its initial state,
   /// clearing selected CRM details and showing the all analytes table.
   void _resetToAllAnalytes() {
@@ -617,8 +508,6 @@ Future<void> _navigateToPropertiesPage() async {
       _hasError = false; // Clear error flag
       _crmDropdownController.clear(); // Clear the text in the new dropdown field
       _crmDropdownFocusNode.unfocus(); // Unfocus the text field
-      // Do not clear _allAnalytes here. It should retain the data from the last search.
-      // _allAnalytes = []; // This line is removed.
       _canonicalNameSuggestion = null; // Clear any 'Did you mean' suggestions
       _showDidYouMean = false; // Hide 'Did you mean' text
       // Manually repopulate the filtered list to ensure it's not empty
@@ -661,15 +550,12 @@ Future<void> _navigateToPropertiesPage() async {
     if (_canonicalNameSuggestion != null) {
       setState(() {
         _showDidYouMean = false; // Hide the suggestion after it's used
-        // Previously this replaced ALL terms, which would wipe earlier searches:
-        // _matchTerms = {_canonicalNameSuggestion!}; // Re-filter the table
+        // Previously this replaced ALL terms, which would wipe earlier searches;
         // Now only the latest query's term is swapped for the canonical name.
         _matchTerms = {..._matchTerms}
           ..remove(_lastSearchQuery)
           ..add(_canonicalNameSuggestion!);
         _selectedAnalyteName = null; // The selected row may no longer be listed
-        // _lastSearchQuery =
-        //     _canonicalNameSuggestion!; // Update last search query to apply the new filter
       });
       // The AllAnalytesTable will be rebuilt with this new initialSearchText
       // when _selectedCrmId is null (meaning we're showing all analytes).
@@ -864,33 +750,6 @@ Future<void> _navigateToPropertiesPage() async {
                           const SizedBox(height: 16),
                           // Use the new AllAnalytesTable widget
                           AllAnalytesTable(
-                            // analytes: _allAnalytes,
-                            // initialSearchText: _showDidYouMean &&
-                            //         _canonicalNameSuggestion != null
-                            //     ? _canonicalNameSuggestion!
-                            //     : _lastSearchQuery,
-                            // selectedAnalytes: globalState.selectedAnalytes,
-                            // onSelectionChanged: (newSelection) {
-                            //   final previousSelection = globalState.selectedAnalytes;
-
-                            //   // Calculate newly added items by checking for object identity
-                            //   final addedAnalytes = newSelection
-                            //     .where((analyte) => !previousSelection.contains(analyte))
-                            //     .toList();
-                              
-                            //   // Calculate removed items by checking for object identity
-                            //   final removedAnalytes = previousSelection
-                            //     .where((analyte) => !newSelection.contains(analyte))
-                            //     .toList();
-
-                            //   if (addedAnalytes.isNotEmpty) {
-                            //     _handleNewlySelectedAnalytes(addedAnalytes, context);
-                            //   }
-
-                            //   if (removedAnalytes.isNotEmpty) {
-                            //     globalState.removeAnalytes(removedAnalytes);
-                            //   }
-                            // },
                             analyteNames: _visibleAnalyteNames,
                             crmsByAnalyte: _analyteCrms,
                             selectedAnalyte: _selectedAnalyteName,
@@ -983,48 +842,7 @@ Future<void> _navigateToPropertiesPage() async {
                     // and allow users to select them.
                     AnalyteTable(
                       analytes: _selectedDetail!.analyteData,
-                      // Selection no longer drives anything on this page.
-                      // onSelectionChanged: (selected) {
-                      //   final previousSelection = globalState.selectedAnalytes;
-
-                      //   // Calculate newly added items by checking for object identity
-                      //   final newlySelected = selected
-                      //       .where((analyte) => !previousSelection.contains(analyte))
-                      //       .toList();
-
-                      //   // Calculate removed items by checking for object identity
-                      //   final removedAnalytes = previousSelection
-                      //       .where((analyte) => !selected.contains(analyte))
-                      //       .toList();
-
-                      //   if (newlySelected.isNotEmpty) {
-                      //     _handleNewlySelectedAnalytes(newlySelected, context);
-                      //   }
-
-                      //   if (removedAnalytes.isNotEmpty) {
-                      //     globalState.removeAnalytes(removedAnalytes);
-                      //   }
-                      // },
                     ),
-
-                    // Properties and Spectrum buttons are no longer needed on this page
-                    // const SizedBox(height: 16),
-                    // // Button to navigate to the properties page for selected analytes.
-                    // ElevatedButton(
-                    //   onPressed: globalState.selectedAnalytes.isNotEmpty
-                    //       ? _navigateToPropertiesPage
-                    //       : null, // Button is disabled if no analytes are selected.
-                    //   child: const Text('View Selected Properties'),
-                    // ),
-
-                    // const SizedBox(height: 8),
-                    // // Button to navigate to the spectrum page for selected analytes.
-                    // ElevatedButton(
-                    //   onPressed: globalState.selectedAnalytes.isNotEmpty
-                    //       ? _navigateToSpectrumPage
-                    //       : null, // Button is disabled if no analytes are selected.
-                    //   child: const Text('View Selected Spectrum'),
-                    // ),
                   ],
                 ],
               ),
