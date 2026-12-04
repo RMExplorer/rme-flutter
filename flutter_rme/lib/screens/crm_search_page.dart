@@ -24,26 +24,22 @@ class CrmSearchPage extends StatefulWidget {
   const CrmSearchPage({super.key});
 
   @override
-  State<_CrmSearchPageState> createState() => _CrmSearchPageState();
+  State<CrmSearchPage> createState() => _CrmSearchPageState();
 }
 
 /// The private State class for [CrmSearchPage].
 ///
 /// Manages the state and logic for CRM searching, analyte searching,
-/// and detail loading. It handles user input for searching CRMs and 
-/// analytes, displays CRM details, and allows users to view analyte
-/// properties. It interacts with [CrmService] to fetch CRM data, 
-/// [PubChemService] to retrieve PubChem data for analytes, and 
-/// updates the [GlobalState] with selected analytes.
+/// and detail loading. 
 class _CrmSearchPageState extends State<CrmSearchPage> {
   /// Controller for the CRM search input field.
   final TextEditingController _searchController = TextEditingController();
   
-  /// Controller for the new searchable CRM dropdown text field.
+  /// Controller for the searchable CRM dropdown text field.
   final TextEditingController _crmDropdownController = TextEditingController();
   
   /// Focus node to detect when the searchable dropdown is active.
-  late FocusNode _crmDropdownFocusNode;
+  final FocusNode _crmDropdownFocusNode = FocusNode();
 
   /// Service for interacting with the CRM data API.
   /// Used to fetch lists of CRMs and their detailed information.
@@ -53,31 +49,24 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
   /// Used to fetch compound information and synonyms.
   final PubChemService _pubChemService = PubChemService();
 
-  /// A list of [CrmItem] objects representing the CRMs fetched
-  /// either initially or via a search query.
+  /// A list of [CrmItem] objects for the dropdown: the full list 
+  /// until the first search, then the accumulated search results.
   List<CrmItem> _crmItems = [];
-  
-  /// A list of [CrmItem] objects to be displayed in the searchable dropdown.
-  /// This list is filtered based on the text in _crmDropdownController.
-  List<CrmItem> _filteredCrmItems = [];
 
   /// The ID of the currently selected CRM from the dropdown.
-  /// This will be used as the unique value for the DropdownMenuItem.
   String? _selectedCrmId;
 
   /// The detailed information ([CrmDetail]) for the currently selected CRM.
-  /// This object contains the summary, DOI, publication date, and analyte data.
   CrmDetail? _selectedDetail;
 
-  /// A flag indicating whether data is currently being loaded from the services.
-  bool _isLoading = false;
+  /// A flag indicating whether data is currently being loaded from start up.
+  bool _isInitialLoading = true;
 
   /// A flag indicating whether a search has been initiated and is currently loading.
   bool _isSearching = false;
 
-  /// A flag indicating whether the initial loading of CRMs has completed.
-  /// Used to display a loading indicator only during the initial fetch.
-  bool _initialLoadComplete = false;
+  /// A flag to indicate if a search has been performed.
+  bool _hasSearched = false;
 
   /// Stores any error message encountered during data loading or processing.
   /// This message is displayed to the user.
@@ -87,58 +76,30 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
   /// be displayed prominently (e.g., in red text).
   bool _hasError = false;
 
-  /// A flag to track if the dropdown text field has focus.
-  bool _isDropdownFocused = false;
+  /// Analyte name -> CRMs that contain it (every analyte seen so far).
+  final Map<String, List<CrmItem>> _analyteCrms = {};
 
-  /// Analyte name -> CRMs (from the last search) that contain that analyte.
-  Map<String, List<CrmItem>> _analyteCrms = {};
+  /// Analyte name -> InChIKeys listed for it in the CRMs' analyte XML.
+  final Map<String, Set<String>> _analyteInchiKeys = {};
 
-  /// Terms an analyte name must CONTAIN to be listed (query + canonical name).
-  Set<String> _matchTerms = {};
-
-  /// Terms an analyte name must EQUAL to be listed (PubChem synonyms).
-  /// Exact-only so short synonyms like 'DA' don't match unrelated names.
-  Set<String> _exactTerms = {};
-
-  /// The analyte row currently highlighted (drives the FAB).
-  String? _selectedAnalyteName;
-
-  /// Analyte rows currently expanded.
-  final Set<String> _expandedAnalytes = {};
-
-  /// A flag to indicate if a search has been performed.
-  bool _hasSearched = false;
-
-  // New state variables for "Did you mean?" functionality
-  String? _canonicalNameSuggestion;
-  // Store the last query so "Did you mean?" can swap only that query's term.
-  String _lastSearchQuery = '';
-  bool _showDidYouMean = false;
+  /// Analyte names that matched at least one search.
+  final Set<String> _visibleAnalytes = {};
 
   /// InChIKeys of compounds already searched (for disabling them in the
   /// similar-compounds dropdown on the properties page).
   final Set<String> _searchedInchiKeys = {};
 
-  /// Analyte name -> InChIKeys listed for it in the CRMs' analyte XML.
-  final Map<String, Set<String>> _analyteInchiKeys = {};
+  // The analyte row currently highlighted (drives the FAB).
+  String? _selectedAnalyteName;
 
-  /// InChIKeys of the compounds searched so far (resolved via PubChem).
-  /// An analyte is listed if any of its InChIKeys is in this set.
-  final Set<String> _matchKeys = {};
-
-  /// First block of an InChIKey (the 14-character connectivity layer).
-  String _block(String key) => key.split('-').first;
+  /// Analyte rows currently expanded.
+  final Set<String> _expandedAnalytes = {};
 
   @override
   void initState() {
     super.initState();
-    // Initialize the FocusNode and add a listener.
-    _crmDropdownFocusNode = FocusNode();
-    _crmDropdownFocusNode.addListener(() {
-      setState(() {
-        _isDropdownFocused = _crmDropdownFocusNode.hasFocus;
-      });
-    });
+    // Rebuild when focus changes so the dropdown list shows/hides.
+    _crmDropdownFocusNode.addListener(() => setState(() {}));
     // Load the initial list of CRMs when the page is first initialized.
     _loadInitialData();
   }
@@ -151,6 +112,22 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
     super.dispose();
   }
 
+  /// Dropdown items filtered by the text currently in the dropdown field.
+  List<CrmItem> get _filteredCrmItems {
+    final q = _crmDropdownController.text.trim().toLowerCase();
+    if (q.isEmpty) return _crmItems;
+    return _crmItems.where((c) => c.name.toLowerCase().contains(q)).toList();
+  }
+
+  /// Matched analyte names, alphabetical.
+  List<String> get _visibleAnalyteNames => _visibleAnalytes.toList()
+    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+  Set<String> get _loadedCrmIds => {
+    for (final crms in _analyteCrms.values)
+      for (final c in crms) c.id,
+  };
+
   /// Fetches the initial list of [CrmItem]s from the [CrmService].
   ///
   /// This method is called once when the widget initializes to populate
@@ -158,366 +135,252 @@ class _CrmSearchPageState extends State<CrmSearchPage> {
   /// error handling, and updates [_crmItems] and [_selectedCrmId].
   Future<void> _loadInitialData() async {
     setState(() {
-      _isLoading = true;
       _hasError = false;
       _errorMessage = null;
       _crmItems = []; // Explicitly clear items at the start
-      _filteredCrmItems = []; // Clear filtered items as well
-      _selectedCrmId = null; // Clear previous selection
-      _selectedDetail = null; // Clear previous detail
-      // _allAnalytes = []; // Clear all analytes on initial load
-      _analyteCrms = {};
-      _selectedAnalyteName = null;
-      _expandedAnalytes.clear();
-      _hasSearched = false; // Reset search flag
     });
 
     try {
-      final fetchedItems = await _crmService.loadInitialData();
-      final uniqueItems = fetchedItems.toSet().toList();
-      uniqueItems.sort((a, b) => a.name.compareTo(b.name));
+      final items = (await _crmService.loadInitialData()).toSet().toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
 
       if (mounted) {
         setState(() {
-          _crmItems = uniqueItems;
-          _filteredCrmItems = List.from(_crmItems); // Initialize filtered list
-          _initialLoadComplete = true;
-          _isLoading = false; // Set loading to false here
+          _crmItems = items;
+          _isInitialLoading = false; // Set loading to false here
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _handleError(e.toString());
-          _isLoading = false; // Also set loading to false on error
+          _isInitialLoading = false; // Also set loading to false on error
         });
       }
     }
   }
 
-  /// Searches for CRMs based on the provided [query].
-  ///
-  /// The query is resolved through PubChem to a canonical name and InChIKey.
-  /// The NRC repository is searched with the query, the canonical name and
-  /// the InChIKey. Each resulting CRM's analyte XML is then fetched to get 
-  /// analyte names and InChIKeys, and analytes are listed only if their 
-  /// InChIKey equals the query's. Analytes with no InChIKey, or queries 
-  /// PubChem can't resolve, fall back to name matching.
-  ///
-  /// [query]: The search term entered by the user.
-  Future<void> _searchCrm(String query) async {
-    // Only carry over earlier results if a search has already run since the
-    // last reset. After a reset (or on first load), _crmItems holds the full
-    // initial list from _loadInitialData().
-    final List<CrmItem> previousSearchItems =
-        _hasSearched ? List<CrmItem>.from(_crmItems) : <CrmItem>[];
-
+  /// Fetches the details for [item].
+  Future<void> _loadCrmDetail(CrmItem item) async {
     setState(() {
-      _isLoading = true;
-      _isSearching = true; // Set to true when search starts
-      _hasError = false;
       _errorMessage = null;
-      _selectedCrmId = null; // Clear previous selection
-      _selectedDetail = null; // Clear previous detail
-      _hasSearched = true; // Set to true after a search is initiated
-      _canonicalNameSuggestion = null; // Clear previous suggestion
-      _showDidYouMean = false; // Reset "Did you mean?" flag
-      _lastSearchQuery = query; // Store the current query
+      _hasError = false;
+      _selectedDetail = null;
+      _selectedCrmId = item.id; // shows the loader right away
     });
 
     try {
-      Set<String> searchTerms = {query}; // Start with the original query
-      PubChemData? pubChemResult;
-      String? actualCanonicalName; // Variable to hold the canonical name found
-      String queryKey = ''; // InChIKey of the query compound, if resolved
-
-      try {
-        // Attempt to get PubChem data for the query
-        pubChemResult = await _pubChemService.getCompoundData(query);
-        actualCanonicalName = pubChemResult.name; // Get the canonical name
-        queryKey = pubChemResult.inchiKey.trim().toUpperCase();
-        if (pubChemResult.inchiKey.isNotEmpty) {
-          _searchedInchiKeys.add(pubChemResult.inchiKey); // Add inchikey
-        }
-        searchTerms.add(actualCanonicalName); // Add canonical name
-        if (queryKey.isNotEmpty) searchTerms.add(queryKey);
-      } catch (e) {
-        // If PubChem lookup fails (e.g., query not found in PubChem),
-        // we'll just proceed with the original query for the NRC search.
-        debugPrint('PubChem lookup failed for "$query": $e');
-      }
-
-      // Check if a canonical name was found and it's different from the original query
-      if (actualCanonicalName != null &&
-          actualCanonicalName.toLowerCase() != query.toLowerCase()) {
-        _canonicalNameSuggestion = actualCanonicalName;
-        _showDidYouMean = true;
-      }
-
-      // Terms used to decide which analyte names are listed in the table.
-      final matchTerms = <String>{query, if (actualCanonicalName != null) actualCanonicalName};
-      final exactTerms = <String>{
-        ...?pubChemResult?.synonyms,
-      };
-
-      Set<CrmItem> combinedResults = {};
-      bool foundAnyNrcResults = false;
-
-      // Perform NRC search for each relevant term (original query, canonical name, synonyms)
-      for (String term in searchTerms) {
-        if (term.isEmpty) continue; // Skip empty terms
-        try {
-          final nrcResults = await _crmService.searchCrm(term);
-          combinedResults.addAll(nrcResults);
-          if (nrcResults.isNotEmpty) {
-            foundAnyNrcResults = true;
-          }
-        } catch (e) {
-          debugPrint('NRC search failed for term "$term": $e');
-          // Continue to the next term even if one NRC search fails.
-        }
-      }
-
-      // CRMs from previous searches already have their analytes in
-      // _analyteCrms, so only CRMs new to this search need a detail fetch.
-      final alreadyLoaded = <String>{
-        for (final crms in _analyteCrms.values)
-          for (final c in crms) c.id,
-      };
-
-      // Seed with the existing results instead of starting empty.
-      final Map<String, Map<String, CrmItem>> crmsByName = {
-        for (final e in _analyteCrms.entries)
-          e.key: {for (final c in e.value) c.id: c},
-      };
-
-      // Fetch analyte XML for all NEW items to extend the analyte -> CRMs map
-      // and collect each analyte's InChIKeys.
-      final Map<String, Set<String>> newKeys = {};
-      for (var item in combinedResults) {
-        if (alreadyLoaded.contains(item.id)) continue; // already in the map
-        try {
-          final axAnalytes = await _crmService.loadAnalyteXml(item);
-          for (final a in axAnalytes) {
-            final name = a.name.trim();
-            if (name.isEmpty) continue;
-            // Keyed by CRM id so each CRM appears once per analyte.
-            crmsByName.putIfAbsent(name, () => {})[item.id] = item;
-            if (a.inchiKeys.isNotEmpty) {
-              newKeys.putIfAbsent(name, () => {}).addAll(a.inchiKeys);
-            }
-          }
-        } catch (axError) {
-          // Some CRMs may have no analyte XML: fall back to scraping the page
-          // (names only, no InChIKeys).
-          debugPrint(
-            'Analyte XML failed for CRM ${item.name}: $axError; falling back',
-          );
-          try {
-            final detail = await _crmService.loadCrmDetail(item);
-            for (var analyte in detail.analyteData ?? []) {
-              final name = analyte.name.trim();
-              if (name.isEmpty) continue;
-              crmsByName.putIfAbsent(name, () => {})[item.id] = item;
-            }
-          } catch (detailError) {
-            debugPrint(
-              'Failed to load detail for CRM ${item.name}: $detailError',
-            );
-          }
-        }
-      }
-
-      // Update state after all asynchronous operations are complete
-      if (mounted) {
-        setState(() {
-          // Merge with previous results, de-duplicated by CRM id.
-          final mergedCrms = {
-            // for (final c in _crmItems) c.id: c,
-            for (final c in previousSearchItems) c.id: c,
-            for (final c in combinedResults) c.id: c,
-          };
-          _crmItems = mergedCrms.values.toList();
-          _crmItems.sort(
-            (a, b) => a.name.compareTo(b.name),
-          ); // Sort by name for display
-          _analyteCrms = {
-            for (final e in crmsByName.entries)
-              e.key: (e.value.values.toList()
-                ..sort((a, b) => a.name.compareTo(b.name))),
-          };
-          // Union the terms so earlier analytes stay visible in the table.
-          _matchTerms = {..._matchTerms, ...matchTerms};
-          _exactTerms = {..._exactTerms, ...exactTerms};
-          // Remember which compounds were searched and which InChIKeys each
-          // analyte carries, so the table can filter on InChIKey equality.
-          if (queryKey.isNotEmpty) _matchKeys.add(queryKey);
-          newKeys.forEach(
-            (name, keys) =>
-                _analyteInchiKeys.putIfAbsent(name, () => {}).addAll(keys),
-          );
-          _filteredCrmItems = List.from(_crmItems); // Update filtered list
-          _crmDropdownController.clear(); // Clear dropdown text after search
-          _searchController.clear(); // Ready for the next analyte
-
-          // Check THIS search's results, not the accumulated list, so a failed
-          // second search still shows a warning.
-          // if (_crmItems.isEmpty) {
-          if (combinedResults.isEmpty) {
-            if (pubChemResult != null) {
-              _handleError(
-                'No CRMs found matching "$query" or its synonyms.',
-                isWarning: true,
-              );
-            } else {
-              _handleError('No results found for "$query".', isWarning: true);
-            }
-          } else if (!foundAnyNrcResults && pubChemResult != null) {
-            // This case means PubChem found something, but NRC didn't return any CRMs for any of the terms.
-            _handleError(
-              'No CRMs found matching "$query" or its synonyms.',
-              isWarning: true,
-            );
-          }
-          _isLoading = false; // Set loading to false here
-          _isSearching = false; // Set to false when search ends
-        });
-      }
+      final detail = await _crmService.loadCrmDetail(item);
+      if (!mounted) return;
+      setState(() => _selectedDetail = detail);
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _handleError(e.toString());
-          _isLoading = false; // Also set loading to false on error
-          _isSearching = false; // Also set to false on error
-        });
-      }
-    }
-  }
-
-  /// Fetches the detailed information ([CrmDetail]) for a selected CRM.
-  ///
-  /// This method is called when a user selects a CRM from the dropdown.
-  /// It retrieves the full CRM details using [CrmService.loadCrmDetail]
-  /// and updates the [_selectedDetail] state variable.
-  ///
-  /// [crmId]: The ID of the CRM for which to load details.
-  Future<void> _loadCrmDetail(String crmId) async {
-    setState(() {
-      _isLoading = true;
-      _hasError = false;
-      _errorMessage = null;
-      _selectedDetail = null; // Clear previous detail
-      _selectedCrmId = crmId; // Show the loader right away
-    });
-
-    try {
-      // Find the CrmItem corresponding to the selected ID.
-      final crmItem = _crmItems.firstWhere(
-        (item) => item.id == crmId,
-        orElse: () => throw Exception('CRM not found with ID: $crmId'),
-      );
-
-      final crmDetail = await _crmService.loadCrmDetail(crmItem);
-
-      if (mounted) {
-        setState(() {
-          _selectedCrmId = crmId;
-          _selectedDetail = crmDetail;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _handleError('Error fetching CRM details: ${e.toString()}');
-          _selectedCrmId = null; // Return to the list instead of a blank page
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
-  /// Handles and displays error or warning messages.
-  ///
-  /// This method updates the [_errorMessage] and [_hasError] state variables
-  /// to reflect the status of data operations.
-  ///
-  /// [message]: The error or warning message to display.
-  /// [isWarning]: A boolean flag indicating if the message is a warning (true)
-  ///   or a critical error (false). Warnings are typically displayed in orange,
-  ///   errors in red.
-  void _handleError(String message, {bool isWarning = false}) {
-    if (mounted) {
+      if (!mounted) return;
       setState(() {
-        _errorMessage = message;
-        _hasError = !isWarning;
+        _handleError('Error fetching CRM details: $e');
+        _selectedCrmId = null; // back to the list instead of a blank page
       });
     }
   }
 
-  /// Opens the properties page for the highlighted analyte.
-Future<void> _navigateToPropertiesPage() async {
-  final name = _selectedAnalyteName;
-  if (name == null) return;
-  final addedName = await Navigator.push<String>(
-    context,
-    MaterialPageRoute(
-      builder: (context) => PropertiesPage(
-        selectedAnalyte: name,
-        inchiKeys: _analyteInchiKeys[name] ?? const {},
-        existingInchiKeys: _searchedInchiKeys,
-      ),
-    ),
-  );
-  if (addedName != null && mounted) {
-    _searchCrm(addedName); // accumulates into the existing results
+  /// Searches for CRMs containing [query] and adds the results to the
+  /// accumulated ones.
+  ///
+  /// 1. Resolve the query via PubChem (canonical name + InChIKey).
+  /// 2. Search the NRC repository with the query, canonical name and InChIKey.
+  /// 3. Load the analyte XML of each CRM not seen before.
+  /// 4. Mark every known analyte that matches this query as visible.
+  Future<void> _searchCrm(String query) async {
+    final hadSearched = _hasSearched;
+    setState(() {
+      _isSearching = true;
+      _hasSearched = true;
+      _errorMessage = null;
+      _hasError = false;
+      _selectedCrmId = null;
+      _selectedDetail = null;
+    });
+
+    try {
+      final compound = await _resolveCompound(query);
+      final key = _normalizeKey(compound?.inchiKey);
+
+      final crms = await _findCrms({
+        query,
+        if (compound != null) compound.name,
+        if (key.isNotEmpty) key,
+      });
+
+      // Only CRMs new to this session need their analytes fetched.
+      final loaded = _loadedCrmIds;
+      final newCrms = {
+        for (final c in crms)
+          if (!loaded.contains(c.id)) c.id: c,
+      }.values.toList();
+      final newAnalytes = await Future.wait(newCrms.map(_loadAnalytes));
+
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < newCrms.length; i++) {
+          newAnalytes[i].forEach((name, keys) {
+            _analyteCrms.putIfAbsent(name, () => []).add(newCrms[i]);
+            _analyteInchiKeys.putIfAbsent(name, () => {}).addAll(keys);
+          });
+        }
+        for (final list in _analyteCrms.values) {
+          list.sort((a, b) => a.name.compareTo(b.name));
+        }
+
+        // Before the first search _crmItems is the full initial list; drop it.
+        final previous = hadSearched ? _crmItems : const <CrmItem>[];
+        _crmItems = ({
+          for (final c in [...previous, ...crms]) c.id: c,
+        }.values.toList())
+          ..sort((a, b) => a.name.compareTo(b.name));
+
+        if (key.isNotEmpty) _searchedInchiKeys.add(key);
+        _markMatches(query, compound, key);
+
+        _crmDropdownController.clear();
+        _searchController.clear();
+
+        if (crms.isEmpty) {
+          _handleError('No CRMs found matching "$query".', isWarning: true);
+        }
+        _isSearching = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _handleError(e.toString());
+        _isSearching = false;
+      });
+    }
+  }
+
+  /// Looks the query up in PubChem. Returns null if it can't be resolved.
+  Future<PubChemData?> _resolveCompound(String query) async {
+    try {
+      return await _pubChemService.getCompoundData(query);
+    } catch (e) {
+      debugPrint('PubChem lookup failed for "$query": $e');
+      return null;
+    }
+  }
+
+  /// Searches the NRC repository for each term and returns the combined CRMs.
+  Future<Set<CrmItem>> _findCrms(Set<String> terms) async {
+    final results = await Future.wait(
+      terms.where((t) => t.isNotEmpty).map((term) async {
+        try {
+          return await _crmService.searchCrm(term);
+        } catch (e) {
+          debugPrint('NRC search failed for term "$term": $e');
+          return <CrmItem>[];
+        }
+      }),
+    );
+    return {for (final list in results) ...list};
+  }
+
+  /// Returns analyte name -> InChIKeys for one CRM.
+  ///
+  /// Uses the analyte XML; if that fails, scrapes the CRM page instead
+  /// (names only, so no InChIKeys).
+  Future<Map<String, Set<String>>> _loadAnalytes(CrmItem item) async {
+    try {
+      final result = <String, Set<String>>{};
+      for (final a in await _crmService.loadAnalyteXml(item)) {
+        final name = a.name.trim();
+        if (name.isEmpty) continue;
+        result.putIfAbsent(name, () => {}).addAll(a.inchiKeys);
+      }
+      return result;
+    } catch (axError) {
+      debugPrint('Analyte XML failed for ${item.name}: $axError; falling back');
+      try {
+        final detail = await _crmService.loadCrmDetail(item);
+        return {
+          for (final a in detail.analyteData ?? [])
+            if (a.name.trim().isNotEmpty) a.name.trim(): <String>{},
+        };
+      } catch (detailError) {
+        debugPrint('Failed to load detail for ${item.name}: $detailError');
+        return {};
+      }
+    }
+  }
+
+  /// Marks every known analyte that matches this search as visible.
+  ///
+  /// An analyte matches if one of its InChIKeys shares the searched
+  /// compound's connectivity block, or if its name contains the query or the
+  /// canonical name. All known analytes are checked, so earlier-loaded CRMs
+  /// can match a later query. Matches are never removed until a reset.
+  void _markMatches(String query, PubChemData? compound, String key) {
+  final queryBlock = key.isEmpty ? '' : _block(key);
+  final terms = {query, if (compound != null) compound.name}
+      .map((t) => t.trim().toLowerCase())
+      .where((t) => t.isNotEmpty)
+      .toList();
+
+  for (final name in _analyteCrms.keys) {
+    final keys = _analyteInchiKeys[name];
+    final keyMatch = queryBlock.isNotEmpty &&
+        keys != null &&
+        keys.any((k) => _block(k) == queryBlock);
+    final lower = name.toLowerCase();
+    if (keyMatch || terms.any(lower.contains)) {
+      _visibleAnalytes.add(name);
+      if (keys != null) {
+        _searchedInchiKeys.addAll(
+          keys.map(_normalizeKey).where((k) => k.isNotEmpty),
+        );
+      }
+    }
   }
 }
 
-  /// Analyte names to list: unique, and only those matching the search.
-  /// An analyte matches if any of its InChIKeys shares a connectivity block
-  /// with a searched compound, or if its name matches the search terms.
-  List<String> get _visibleAnalyteNames {
-    final contains = _matchTerms
-        .map((t) => t.trim().toLowerCase())
-        .where((t) => t.isNotEmpty)
-        .toList();
-    final exact = _exactTerms.map((t) => t.trim().toLowerCase()).toSet();
-    final matchBlocks = _matchKeys.map(_block).toSet();
+  String _normalizeKey(String? key) => (key ?? '').trim().toUpperCase();
 
-    bool matches(String name) {
-      final keys = _analyteInchiKeys[name];
-      if (keys != null && keys.any((k) => matchBlocks.contains(_block(k)))) {
-        return true;
-      }
-      final lower = name.toLowerCase();
-      return exact.contains(lower) || contains.any(lower.contains);
-    }
+  /// First block of an InChIKey (the 14-character connectivity layer).
+  String _block(String key) => _normalizeKey(key).split('-').first;
 
-    return _analyteCrms.keys.where(matches).toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  /// Handles and displays error or warning messages.
+  ///
+  /// [message]: The error or warning message to display.
+  /// [isWarning]: A boolean flag indicating if the message is a warning (true)
+  ///   or a critical error (false). Warnings are typically displayed in orange,
+  ///   errors in red. Call inside setState.
+  void _handleError(String message, {bool isWarning = false}) {
+    _errorMessage = message;
+    _hasError = !isWarning;
   }
 
-  /// Resets the CRM search page to its initial state,
-  /// clearing selected CRM details and showing the all analytes table.
+  void _submitSearch() {
+    final query = _searchController.text.trim();
+    if (query.isNotEmpty) _searchCrm(query);
+  }
+
+  /// Opens the properties page for the highlighted analyte. If the user picks
+  /// a similar compound there, it is searched and added to the results.
+  Future<void> _navigateToPropertiesPage() async {
+    final name = _selectedAnalyteName;
+    if (name == null) return;
+    final addedName = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PropertiesPage(
+          selectedAnalyte: name,
+          inchiKeys: _analyteInchiKeys[name] ?? const {},
+          existingInchiKeys: _searchedInchiKeys,
+        ),
+      ),
+    );
+    if (addedName != null && mounted) _searchCrm(addedName);
+  }
+
+  /// Leaves the CRM detail view and returns to the analytes table.
   void _resetToAllAnalytes() {
-    setState(() {
-      _selectedCrmId = null; // Clear the selected CRM ID
-      _selectedDetail = null; // Clear the detailed view
-      _errorMessage = null; // Clear any error messages
-      _hasError = false; // Clear error flag
-      _crmDropdownController.clear(); // Clear the text in the new dropdown field
-      _crmDropdownFocusNode.unfocus(); // Unfocus the text field
-      _canonicalNameSuggestion = null; // Clear any 'Did you mean' suggestions
-      _showDidYouMean = false; // Hide 'Did you mean' text
-      // Manually repopulate the filtered list to ensure it's not empty
-      // when the user clicks back into the text field.
-      _filteredCrmItems = List.from(_crmItems);
-    });
-  }
-
-  /// for reset button, resets to default search page state
-  void _resetSearchPage() {
     setState(() {
       _selectedCrmId = null;
       _selectedDetail = null;
@@ -525,115 +388,39 @@ Future<void> _navigateToPropertiesPage() async {
       _hasError = false;
       _crmDropdownController.clear();
       _crmDropdownFocusNode.unfocus();
-      _searchController.clear();
+    });
+  }
+
+  /// Clears all accumulated results and reloads the initial CRM list.
+  void _resetSearchPage() {
+    _searchController.clear();
+    setState(() {
       _hasSearched = false;
-      // _allAnalytes = [];
-      _analyteCrms = {};
-      _matchTerms = {};
-      _exactTerms = {};
+      _analyteCrms.clear();
+      _analyteInchiKeys.clear();
+      _visibleAnalytes.clear();
+      _searchedInchiKeys.clear();
       _selectedAnalyteName = null;
       _expandedAnalytes.clear();
-      _canonicalNameSuggestion = null;
-      _showDidYouMean = false;
-      _searchedInchiKeys.clear();
-      _analyteInchiKeys.clear();
-      _matchKeys.clear();
     });
-    // Now, call the method to reload the initial CRM data
+    _resetToAllAnalytes();
     _loadInitialData();
   }
 
-  /// Handles the action when the "Did you mean?" suggestion is tapped.
-  /// It updates the search controller with the canonical name and triggers
-  /// a re-filtering of the analytes table.
-  void _onDidYouMeanTapped() {
-    if (_canonicalNameSuggestion != null) {
-      setState(() {
-        _showDidYouMean = false; // Hide the suggestion after it's used
-        // Previously this replaced ALL terms, which would wipe earlier searches;
-        // Now only the latest query's term is swapped for the canonical name.
-        _matchTerms = {..._matchTerms}
-          ..remove(_lastSearchQuery)
-          ..add(_canonicalNameSuggestion!);
-        _selectedAnalyteName = null; // The selected row may no longer be listed
-      });
-      // The AllAnalytesTable will be rebuilt with this new initialSearchText
-      // when _selectedCrmId is null (meaning we're showing all analytes).
-    }
-  }
-  
-  /// Filters the [_crmItems] list based on the search query.
-  void _filterCrmItems(String query) {
-    if (query.isEmpty) {
-      // If the query is empty, show all items
-      setState(() {
-        _filteredCrmItems = List.from(_crmItems);
-      });
-    } else {
-      // Otherwise, filter items whose name contains the query (case-insensitive)
-      setState(() {
-        _filteredCrmItems = _crmItems
-            .where((item) =>
-                item.name.toLowerCase().contains(query.toLowerCase()))
-            .toList();
-      });
-    }
-  }
-
-  /// Builds the new searchable dropdown widget.
-  Widget _buildSearchableDropdown() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          controller: _crmDropdownController,
-          focusNode: _crmDropdownFocusNode,
-          decoration: const InputDecoration(
-            labelText: 'Search and Select a CRM',
-            border: OutlineInputBorder(),
-            suffixIcon: Icon(Icons.search),
-          ),
-          onChanged: _filterCrmItems,
-        ),
-        // The list of filtered items is only shown when the text field has focus
-        // and the list is not empty.
-        if (_isDropdownFocused && _filteredCrmItems.isNotEmpty)
-          TextFieldTapRegion(
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.grey),
-                borderRadius: BorderRadius.circular(4.0),
-              ),
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: _filteredCrmItems.length,
-                itemBuilder: (context, index) {
-                  final item = _filteredCrmItems[index];
-                  return ListTile(
-                    title: Text(item.name),
-                    onTap: () {
-                      // When an item is tapped, update the selected CRM,
-                      // load its details, and clear the filter.
-                      setState(() {
-                        _selectedCrmId = item.id;
-                        _crmDropdownController.text = item.name;
-                        _filteredCrmItems = []; // Hide the list after selection
-                      });
-                      _loadCrmDetail(item.id);
-                      _crmDropdownFocusNode.unfocus(); // Unfocus the text field to hide the list
-                    },
-                  );
-                },
-              ),
-            ),
-          ),
-      ],
-    );
-  }
+  Widget get _loader => const Center(
+    child: Padding(
+      padding: EdgeInsets.symmetric(vertical: 20.0),
+      child: AnimatedLoader(),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
+    final showFab = _hasSearched &&
+        !_isSearching &&
+        _selectedCrmId == null &&
+        _selectedAnalyteName != null;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('NRC CRM Digital Repository'),
@@ -645,27 +432,22 @@ Future<void> _navigateToPropertiesPage() async {
           ),
         ],
       ),
-      floatingActionButton: (_hasSearched &&
-              !_isSearching &&
-              _selectedCrmId == null &&
-              _selectedAnalyteName != null)
+      floatingActionButton: showFab
           ? FloatingActionButton.extended(
               onPressed: _navigateToPropertiesPage,
               icon: const Icon(Icons.science_outlined),
               label: const Text('View Properties'),
             )
           : null,
-      body: _isLoading && !_initialLoadComplete && !_isSearching
-          // Display the AnimatedLoader while initial data is loading.
+      body: _isInitialLoading && !_isSearching
           ? const Center(child: AnimatedLoader())
           : SingleChildScrollView(
-            // Extra bottom padding so the FAB never covers the last row.
+              // Extra bottom padding so the FAB never covers the last row.
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 16),
-                  // Text field for searching CRMs by name.
                   TextField(
                     controller: _searchController,
                     decoration: const InputDecoration(
@@ -674,25 +456,14 @@ Future<void> _navigateToPropertiesPage() async {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  // Button to submit the search query.
                   ElevatedButton(
-                    onPressed: () {
-                      if (_searchController.text.isNotEmpty) {
-                        _searchCrm(_searchController.text);
-                      }
-                    },
+                    onPressed: _submitSearch,
                     child: const Text('Submit'),
                   ),
                   const SizedBox(height: 16),
-                  // The dropdown for selecting a CRM is now placed here,
-                  // just below the submit button. It will only render if
-                  // a CRM has not been selected yet.
                   if (_selectedCrmId == null && _crmItems.isNotEmpty)
                     _buildSearchableDropdown(),
-                  
                   const SizedBox(height: 16),
-
-                  // Display error or warning messages if any.
                   if (_errorMessage != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
@@ -703,150 +474,142 @@ Future<void> _navigateToPropertiesPage() async {
                         ),
                       ),
                     ),
-                  // Display "Did you mean?" suggestion
-                  if (_showDidYouMean && _canonicalNameSuggestion != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8.0),
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Did you mean: ',
-                            style: TextStyle(fontSize: 16),
-                          ),
-                          GestureDetector(
-                            onTap: _onDidYouMeanTapped,
-                            child: Text(
-                              _canonicalNameSuggestion!,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                color: Colors.blue,
-                                decoration: TextDecoration.underline,
-                              ),
-                            ),
-                          ),
-                          const Text(
-                            '?',
-                            style: TextStyle(fontSize: 16),
-                          ),
-                        ],
-                      ),
-                    ),
-                  // Conditional rendering for the dropdown or loading indicator
-                  if (_isSearching) // Show AnimatedLoader specifically for search
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 20.0),
-                        child: AnimatedLoader(), // Replaced CircularProgressIndicator
-                      ),
-                    )
-                  // Display all analytes table when search results are available and no CRM is selected
-                  else if (_hasSearched && _selectedCrmId == null) // Show AllAnalytesTable only if a search has been performed and no specific CRM is selected
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // if (_allAnalytes.isNotEmpty) ...[
-                        if (_visibleAnalyteNames.isNotEmpty) ...[
-                          // Only show table if there are analytes
-                          const SizedBox(height: 16),
-                          // Use the new AllAnalytesTable widget
-                          AllAnalytesTable(
-                            analyteNames: _visibleAnalyteNames,
-                            crmsByAnalyte: _analyteCrms,
-                            selectedAnalyte: _selectedAnalyteName,
-                            expandedAnalytes: _expandedAnalytes,
-                            onAnalyteTapped: (name) => setState(() {
-                              _selectedAnalyteName = 
-                                _selectedAnalyteName == name ? null : name;
-                            }),
-                            onToggleExpanded: (name) => setState(() {
-                              if (!_expandedAnalytes.add(name)) {
-                                _expandedAnalytes.remove(name);
-                              }
-                            }),
-                            onCrmTapped: (crm) => _loadCrmDetail(crm.id),
-                          ),
-                          const SizedBox(height: 24),
-                        ],
-                        if (_crmItems.isEmpty && _initialLoadComplete && !_isSearching)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 20.0),
-                            child: Center(
-                              child: Text(
-                                'No CRMs found. Try a different search.',
-                                style: TextStyle(fontStyle: FontStyle.italic),
-                              ),
-                            ),
-                          ),
-                      ],
-                    )
-                  else if (_selectedCrmId != null && _selectedDetail == null)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 20.0),
-                        child: AnimatedLoader(),
-                      ),
-                    )
-                  // Display selected CRM details if available.
-                  // Added a null check for _selectedDetail to prevent the crash
-                  else if (_selectedCrmId != null && _selectedDetail != null) ...[
-                    // "Back to All Analytes" button
-                    ElevatedButton(
-                      onPressed: _resetToAllAnalytes,
-                      child: const Text('Back to All Analytes'),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      _selectedDetail!.title,
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    // Render HTML summary using FlutterHtml widget.
-                    Html(data: _selectedDetail!.summary),
-                    const SizedBox(height: 8),
-                    // Display material type of the CRM.
-                    Text(
-                      'Material Type: ${_selectedDetail!.materialType}',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    // Display DOI with a clickable link if available.
-                    if (_selectedDetail!.doi != null) ...[
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          const Text('DOI: '),
-                          InkWell(
-                            onTap: () async {
-                              String url = _selectedDetail!.doi!;
-                              await launchUrl(
-                                Uri.parse(url),
-                                mode: LaunchMode.externalApplication,
-                              );
-                            },
-                            child: Text(
-                              _selectedDetail!.doi!,
-                              style: const TextStyle(
-                                color: Colors.blue,
-                                decoration: TextDecoration.underline,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    // Display publication date if available.
-                    if (_selectedDetail!.date != null)
-                      Text('Publication date: ${_selectedDetail!.date}'),
-                    // Table to display analytes within the selected CRM
-                    // and allow users to select them.
-                    AnalyteTable(
-                      analytes: _selectedDetail!.analyteData,
-                    ),
-                  ],
+                  if (_isSearching)
+                    _loader
+                  else if (_selectedCrmId != null)
+                    ..._buildCrmDetail()
+                  else if (_hasSearched)
+                    ..._buildResults(),
                 ],
               ),
             ),
     );
+  }
+
+  /// Text field with a filtered list of CRMs underneath while it has focus.
+  Widget _buildSearchableDropdown() {
+    final items = _filteredCrmItems;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _crmDropdownController,
+          focusNode: _crmDropdownFocusNode,
+          decoration: const InputDecoration(
+            labelText: 'Search and Select a CRM',
+            border: OutlineInputBorder(),
+            suffixIcon: Icon(Icons.search),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        if (_crmDropdownFocusNode.hasFocus && items.isNotEmpty)
+          TextFieldTapRegion(
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.grey),
+                borderRadius: BorderRadius.circular(4.0),
+              ),
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  return ListTile(
+                    title: Text(item.name),
+                    onTap: () {
+                      _crmDropdownController.text = item.name;
+                      _crmDropdownFocusNode.unfocus();
+                      _loadCrmDetail(item);
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The analytes table (or an empty-state message) for the current results.
+  List<Widget> _buildResults() {
+    final names = _visibleAnalyteNames;
+    return [
+      if (names.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        AllAnalytesTable(
+          analyteNames: names,
+          crmsByAnalyte: _analyteCrms,
+          selectedAnalyte: _selectedAnalyteName,
+          expandedAnalytes: _expandedAnalytes,
+          onAnalyteTapped: (name) => setState(() {
+            _selectedAnalyteName = _selectedAnalyteName == name ? null : name;
+          }),
+          onToggleExpanded: (name) => setState(() {
+            if (!_expandedAnalytes.add(name)) _expandedAnalytes.remove(name);
+          }),
+          onCrmTapped: _loadCrmDetail,
+        ),
+        const SizedBox(height: 24),
+      ],
+      if (_crmItems.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 20.0),
+          child: Center(
+            child: Text(
+              'No CRMs found. Try a different search.',
+              style: TextStyle(fontStyle: FontStyle.italic),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  /// The selected CRM's details, or a loader while they are being fetched.
+  List<Widget> _buildCrmDetail() {
+    final detail = _selectedDetail;
+    if (detail == null) return [_loader];
+
+    final doi = detail.doi;
+    return [
+      ElevatedButton(
+        onPressed: _resetToAllAnalytes,
+        child: const Text('Back to All Analytes'),
+      ),
+      const SizedBox(height: 16),
+      Text(detail.title, style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      Html(data: detail.summary),
+      const SizedBox(height: 8),
+      Text(
+        'Material Type: ${detail.materialType}',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const SizedBox(height: 8),
+      if (doi != null) ...[
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text('DOI: '),
+            InkWell(
+              onTap: () => launchUrl(
+                Uri.parse(doi),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: Text(
+                doi,
+                style: const TextStyle(
+                  color: Colors.blue,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+      if (detail.date != null) Text('Publication date: ${detail.date}'),
+      AnalyteTable(analytes: detail.analyteData),
+    ];
   }
 }
