@@ -1,6 +1,8 @@
 import 'dart:convert';
-// import 'package:flutter_rme/models/analyte.dart';
+
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
 import '../models/pubchem_data.dart';
 
 /// Thrown when PubChem has no compound matching the identifier.
@@ -133,7 +135,7 @@ class PubChemService {
           synonymsJson['InformationList']['Information'][0]['Synonym'] ?? [],
         ).take(10).toList(); // Take first 10 synonyms for brevity.
       } catch (e) {
-        print('Error fetching synonyms: $e');
+        debugPrint('Error fetching synonyms: $e');
       }
 
       return PubChemData(
@@ -158,17 +160,4 @@ class PubChemService {
       throw Exception('Failed to fetch compound data: $e');
     }
   }
-
-  // /// Fetches PubChem data for a list of [Analyte] objects in parallel.
-  // ///
-  // /// This method iterates through the provided list of [analytes],
-  // /// calls [getCompoundData] for each analyte's name, and waits for all
-  // /// the asynchronous operations to complete using `Future.wait`.
-  // ///
-  // /// [analytes] A list of [Analyte] objects for which to fetch PubChem data.
-  // /// Returns a [Future] that resolves to a [List] of [PubChemData] objects.
-  // Future<List<PubChemData>> getPubChemData(List<Analyte> analytes) {
-  //   // Map each analyte to a Future<PubChemData>, then wait for them all to complete.
-  //   return Future.wait(analytes.map((a) => getCompoundData(a.name)));
-  // }
 }
