@@ -72,20 +72,6 @@ class _AnimatedUiverseTextState extends State<AnimatedUiverseText> {
                 );
               },
             ),
-            // The animated border
-            Positioned.fill(
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: AnimatedContainer(
-                  duration: const Duration(seconds: 1),
-                  height: 2,
-                  width: _isHovering ? MediaQuery.of(context).size.width : 0, // This needs refinement based on actual text width
-                  decoration: BoxDecoration(
-                    color: borderColor,
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
       ),
