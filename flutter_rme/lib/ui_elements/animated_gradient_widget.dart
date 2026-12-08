@@ -23,7 +23,6 @@ class _AnimatedUiverseTextState extends State<AnimatedUiverseText> {
     );
 
     final strokeColor = _isHovering ? Colors.transparent : const Color(0x7CFFFFFF);
-    final borderColor = _isHovering ? const Color(0xFF03A9F4) : Colors.transparent;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovering = true),
