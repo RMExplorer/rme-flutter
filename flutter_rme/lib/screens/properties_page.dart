@@ -102,14 +102,13 @@ class _PropertiesPageState extends State<PropertiesPage> {
           'Top synonyms for this compound from PubChem',
         ),
       ('Molecular Formula', data.molecularFormula, null),
-      ('Molecular Weight', '${data.molecularWeight} g/mol', null),
+      if (data.molecularWeight != null)
+        ('Molecular Weight', '${data.molecularWeight} g/mol', null),
       ('SMILES', data.smiles, null),
       ('InChIKey', data.inchiKey, null),
-      (
-        'Exact Mass',
-        '${data.exactMass} Da',
-        'Based on the most abundant isotope of each individual element',
-      ),
+      if (data.exactMass != null)
+        ('Exact Mass', '${data.exactMass} Da',
+            'Based on the most abundant isotope of each individual element'),
       if (data.tpsa != null)
         ('Topological Polar Surface Area', '${data.tpsa} Å²', null),
       if (data.pKow != null) ('pKow', '${data.pKow}', null),
